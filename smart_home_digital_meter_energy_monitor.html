@@ -1,0 +1,1956 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VillaGrid — Smart Home Digital Meter & 3D Energy Monitor</title>
+  <!-- Google Fonts: Inter & JetBrains Mono for crisp architectural & digital meter typography -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Three.js & OrbitControls (r128) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            sandstone: '#FAF7F2',
+            sandstoneDark: '#F0EAE0',
+            terracotta: '#C2410C',
+            charcoal: '#1C1917',
+            emeraldAccent: '#0D9488',
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow-x: hidden;
+      background-color: #FAF7F2;
+      color: #1C1917;
+      font-family: 'Inter', sans-serif;
+    }
+
+    /* Custom subtle scrollbars for panels */
+    ::-webkit-scrollbar {
+      width: 5px;
+      height: 5px;
+    }
+    ::-webkit-scrollbar-track {
+      background: rgba(28, 25, 23, 0.04);
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(28, 25, 23, 0.2);
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(194, 65, 12, 0.5);
+    }
+
+    /* Realistic LCD Screen Styling */
+    .lcd-screen {
+      background: linear-gradient(145deg, #d7e3d4 0%, #c6d6c2 100%);
+      box-shadow: inset 0 2px 8px rgba(15, 28, 18, 0.28), 0 1px 0 rgba(255, 255, 255, 0.7);
+      border: 2px solid #44403C;
+      color: #142418;
+      position: relative;
+    }
+    .lcd-screen::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background-image: radial-gradient(rgba(20, 36, 24, 0.07) 1px, transparent 0);
+      background-size: 3px 3px;
+      pointer-events: none;
+      border-radius: inherit;
+    }
+
+    /* Pulse indicator animation */
+    @keyframes meterPulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.25; transform: scale(0.85); }
+    }
+    .meter-led-blink {
+      animation: meterPulse 1s infinite ease-in-out;
+    }
+
+    /* Glassmorphism panels */
+    .villa-panel {
+      background: rgba(250, 247, 242, 0.88);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(28, 25, 23, 0.1);
+      box-shadow: 0 10px 30px -5px rgba(28, 25, 23, 0.08), 0 4px 10px -4px rgba(28, 25, 23, 0.04);
+    }
+  </style>
+</head>
+<body class="antialiased selection:bg-terracotta selection:text-white">
+
+  <!-- Main Responsive Viewport Wrapper -->
+  <div id="app-root" class="relative w-full min-h-screen lg:h-screen lg:overflow-hidden flex flex-col">
+
+    <!-- 3D WebGL Canvas Container (Full background on desktop, tall interactive stage on mobile) -->
+    <div id="canvas-container" class="relative w-full h-[56vh] sm:h-[62vh] lg:h-full lg:fixed lg:inset-0 z-0 cursor-grab active:cursor-grabbing bg-[#FAF7F2]">
+      <!-- Hover Tooltip for 3D Appliances -->
+      <div id="hover-tooltip" class="hidden pointer-events-none fixed z-40 px-3 py-2 rounded-xl bg-charcoal/95 text-sandstone text-xs shadow-xl border border-white/10 transition-opacity duration-150">
+        <div class="flex items-center gap-2">
+          <span id="tooltip-dot" class="w-2 h-2 rounded-full bg-emeraldAccent"></span>
+          <span id="tooltip-title" class="font-semibold tracking-tight">Appliance</span>
+        </div>
+        <div class="mt-0.5 flex items-center justify-between gap-4 text-[11px] text-stone-300 font-mono">
+          <span id="tooltip-power">0.00 kW</span>
+          <span id="tooltip-action" class="text-amber-300">Click to Toggle</span>
+        </div>
+      </div>
+
+      <!-- 2D Architectural Schematic Fallback (Shown automatically if WebGL fails or toggled) -->
+      <div id="fallback-2d" class="hidden w-full h-full flex flex-col items-center justify-center p-4 sm:p-8 bg-[#FAF7F2] overflow-y-auto">
+        <div class="max-w-3xl w-full villa-panel rounded-3xl p-5 sm:p-6">
+          <div class="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-stone-200">
+            <div>
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-terracotta">
+                2D Architectural Cutaway Mode
+              </span>
+              <h2 class="text-lg font-bold text-charcoal mt-1">G+1 Smart Villa Elevation & Power Flow</h2>
+            </div>
+            <p class="text-xs text-stone-500">Click any room appliance below to toggle live load</p>
+          </div>
+          <!-- Interactive SVG Villa Schematic -->
+          <svg id="svg-villa-fallback" viewBox="0 0 760 400" class="w-full h-auto mt-4 rounded-2xl border border-stone-200 bg-[#F5EFE6]">
+            <!-- Sky & Courtyard -->
+            <rect x="0" y="0" width="760" height="340" fill="#F6F1E7" />
+            <rect x="0" y="340" width="760" height="60" fill="#D6CFC2" />
+            <!-- Solar Roof -->
+            <g class="cursor-pointer" onclick="window.toggleAppliance('solar')">
+              <rect x="190" y="36" width="340" height="22" rx="4" fill="#1E293B" stroke="#0D9488" stroke-width="2" />
+              <text x="360" y="51" text-anchor="middle" fill="#FAF7F2" font-size="11" font-family="JetBrains Mono">4kW MONOCRYSTALLINE SOLAR PV ARRAY</text>
+            </g>
+            <!-- 1st Floor -->
+            <rect x="180" y="64" width="360" height="125" rx="6" fill="#FFFDF9" stroke="#C2410C" stroke-width="3" />
+            <line x1="410" y1="64" x2="410" y2="189" stroke="#D6CFC2" stroke-width="3" />
+            <text x="200" y="84" fill="#78716C" font-size="11" font-weight="bold">1ST FLOOR: MASTER BEDROOM</text>
+            <text x="425" y="84" fill="#78716C" font-size="11" font-weight="bold">ATTACHED BATH</text>
+            <!-- Split AC -->
+            <g class="cursor-pointer" onclick="window.toggleAppliance('ac')">
+              <rect id="svg-ac" x="210" y="96" width="110" height="32" rx="6" fill="#0D9488" />
+              <text x="265" y="116" text-anchor="middle" fill="#FFF" font-size="11" font-weight="600">1.5T Split AC</text>
+            </g>
+            <!-- Water Geyser -->
+            <g class="cursor-pointer" onclick="window.toggleAppliance('geyser')">
+              <rect id="svg-geyser" x="435" y="96" width="85" height="44" rx="8" fill="#0D9488" />
+              <text x="477" y="122" text-anchor="middle" fill="#FFF" font-size="11" font-weight="600">Geyser 2kW</text>
+            </g>
+            <!-- Ground Floor -->
+            <rect x="180" y="195" width="360" height="145" rx="6" fill="#FFFDF9" stroke="#C2410C" stroke-width="3" />
+            <line x1="365" y1="195" x2="365" y2="340" stroke="#D6CFC2" stroke-width="3" />
+            <text x="200" y="215" fill="#78716C" font-size="11" font-weight="bold">GROUND: LIVING LOUNGE</text>
+            <text x="380" y="215" fill="#78716C" font-size="11" font-weight="bold">MODULAR KITCHEN</text>
+            <!-- OLED TV -->
+            <g class="cursor-pointer" onclick="window.toggleAppliance('tv')">
+              <rect id="svg-tv" x="198" y="232" width="72" height="36" rx="5" fill="#0D9488" />
+              <text x="234" y="254" text-anchor="middle" fill="#FFF" font-size="10" font-weight="600">65" OLED TV</text>
+            </g>
+            <!-- Ceiling Fan -->
+            <g class="cursor-pointer" onclick="window.toggleAppliance('fan')">
+              <rect id="svg-fan" x="280" y="232" width="72" height="36" rx="5" fill="#0D9488" />
+              <text x="316" y="254" text-anchor="middle" fill="#FFF" font-size="10" font-weight="600">Ceiling Fan</text>
+            </g>
+            <!-- Refrigerator -->
+            <g class="cursor-pointer" onclick="window.toggleAppliance('fridge')">
+              <rect id="svg-fridge" x="380" y="232" width="68" height="48" rx="5" fill="#0D9488" />
+              <text x="414" y="260" text-anchor="middle" fill="#FFF" font-size="10" font-weight="600">Fridge</text>
+            </g>
+            <!-- Induction Cooktop -->
+            <g class="cursor-pointer" onclick="window.toggleAppliance('induction')">
+              <rect id="svg-induction" x="456" y="232" width="72" height="48" rx="5" fill="#0D9488" />
+              <text x="492" y="260" text-anchor="middle" fill="#FFF" font-size="10" font-weight="600">Induction</text>
+            </g>
+            <!-- Covered Carport & EV Charger -->
+            <rect x="546" y="215" width="185" height="125" rx="6" fill="#EFE9DF" stroke="#78716C" stroke-width="2" />
+            <text x="638" y="234" text-anchor="middle" fill="#57534E" font-size="11" font-weight="bold">COVERED EV CARPORT</text>
+            <g class="cursor-pointer" onclick="window.toggleAppliance('ev')">
+              <rect id="svg-ev" x="572" y="255" width="132" height="54" rx="8" fill="#0D9488" />
+              <text x="638" y="286" text-anchor="middle" fill="#FFF" font-size="11" font-weight="600">7.4kW EV Wallbox</text>
+            </g>
+            <!-- Front Pillar Digital Smart Meter -->
+            <rect x="42" y="195" width="110" height="145" rx="8" fill="#E7E0D4" stroke="#44403C" stroke-width="2" />
+            <rect x="56" y="220" width="82" height="62" rx="6" fill="#C6D6C2" stroke="#1C1917" stroke-width="2" />
+            <text x="97" y="246" text-anchor="middle" fill="#142418" font-size="10" font-family="JetBrains Mono" font-weight="bold">SMART METER</text>
+            <text id="svg-meter-kw" x="97" y="266" text-anchor="middle" fill="#C2410C" font-size="12" font-family="JetBrains Mono" font-weight="bold">+0.00 kW</text>
+          </svg>
+        </div>
+      </div>
+    </div>
+
+    <!-- TOP FLOATING ARCHITECTURAL BAR -->
+    <header class="relative lg:fixed top-0 left-0 right-0 z-20 pointer-events-none px-3 pt-3 sm:px-5 sm:pt-4">
+      <div class="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-2.5">
+        
+        <!-- Brand & Villa Title -->
+        <div class="pointer-events-auto villa-panel rounded-2xl px-3.5 py-2.5 flex items-center gap-3">
+          <div class="w-9 h-9 rounded-xl bg-terracotta text-sandstone flex items-center justify-center shadow-sm">
+            <!-- Architectural Villa + Bolt SVG Icon -->
+            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1v-9.5z" />
+              <path stroke-linecap="round" stroke-linejoin="round" d="M13 8l-3 4h4l-3 4" />
+            </svg>
+          </div>
+          <div>
+            <div class="flex items-center gap-2">
+              <h1 class="text-sm sm:text-base font-bold tracking-tight text-charcoal">VillaGrid <span class="text-terracotta">3D</span></h1>
+              <span class="hidden sm:inline-block text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded-full bg-emeraldAccent/15 text-emeraldAccent font-semibold">Bi-Directional Smart Meter</span>
+            </div>
+            <p class="text-[11px] text-stone-600 hidden sm:block">G+1 Architectural Energy Telemetry & Digital Recorder</p>
+          </div>
+        </div>
+
+        <!-- Ambience Switcher & Roof Cutaway Toggle -->
+        <div class="pointer-events-auto flex flex-wrap items-center gap-2">
+          <!-- Ambience Switcher Pills -->
+          <div class="villa-panel rounded-2xl p-1 flex items-center gap-1" role="group" aria-label="Lighting Ambience Switcher">
+            <button id="ambience-morning" onclick="setAmbience('morning')" class="ambience-btn px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold transition-all bg-terracotta text-white shadow-sm">
+              ☀️ Morning Sun
+            </button>
+            <button id="ambience-golden" onclick="setAmbience('golden')" class="ambience-btn px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-medium text-stone-700 hover:bg-stone-200/70 transition-all">
+              🌅 Golden Courtyard
+            </button>
+            <button id="ambience-evening" onclick="setAmbience('evening')" class="ambience-btn px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-medium text-stone-700 hover:bg-stone-200/70 transition-all">
+              🕯️ Cozy Evening
+            </button>
+          </div>
+
+          <!-- Lift / Toggle Solar Roof Cutaway Button -->
+          <button id="btn-toggle-roof" onclick="toggleRoofLift()" class="villa-panel hover:border-terracotta/50 px-3.5 py-2 rounded-2xl text-xs font-semibold text-charcoal flex items-center gap-2 transition-all active:scale-95">
+            <svg id="roof-icon" class="w-4 h-4 text-terracotta transition-transform duration-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7" />
+            </svg>
+            <span id="roof-btn-label">Lift Roof</span>
+          </button>
+        </div>
+
+      </div>
+    </header>
+
+    <!-- LEFT FLOATING CAMERA PRESETS & QUICK ROOM LEGEND (Desktop floating, Mobile stacked) -->
+    <aside class="relative lg:fixed lg:top-20 lg:left-5 z-20 px-3 pt-3 lg:p-0 lg:w-64 pointer-events-none flex flex-col gap-3">
+      
+      <!-- Camera Presets Card -->
+      <div class="pointer-events-auto villa-panel rounded-2xl p-3">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-stone-500">Camera Views</span>
+          <span class="text-[10px] font-mono text-stone-400">Orbit / Drag</span>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-1 gap-1.5">
+          <button onclick="setCameraPreset('full')" data-cam="full" class="cam-btn w-full text-left px-3 py-2 rounded-xl text-xs font-semibold bg-charcoal text-sandstone transition-all flex items-center justify-between">
+            <span>🏛️ Full Villa</span>
+            <span class="text-[10px] opacity-70 font-mono">01</span>
+          </button>
+          <button onclick="setCameraPreset('meter')" data-cam="meter" class="cam-btn w-full text-left px-3 py-2 rounded-xl text-xs font-medium text-charcoal hover:bg-stone-200/70 transition-all flex items-center justify-between">
+            <span>📟 Digital Meter Close-Up</span>
+            <span class="text-[10px] text-stone-400 font-mono">02</span>
+          </button>
+          <button onclick="setCameraPreset('ground')" data-cam="ground" class="cam-btn w-full text-left px-3 py-2 rounded-xl text-xs font-medium text-charcoal hover:bg-stone-200/70 transition-all flex items-center justify-between">
+            <span>🛋️ Living & Kitchen</span>
+            <span class="text-[10px] text-stone-400 font-mono">03</span>
+          </button>
+          <button onclick="setCameraPreset('first')" data-cam="first" class="cam-btn w-full text-left px-3 py-2 rounded-xl text-xs font-medium text-charcoal hover:bg-stone-200/70 transition-all flex items-center justify-between">
+            <span>🛏️ 1st Floor Bedroom</span>
+            <span class="text-[10px] text-stone-400 font-mono">04</span>
+          </button>
+          <button onclick="setCameraPreset('carport')" data-cam="carport" class="cam-btn w-full text-left px-3 py-2 rounded-xl text-xs font-medium text-charcoal hover:bg-stone-200/70 transition-all flex items-center justify-between">
+            <span>🔌 EV Carport</span>
+            <span class="text-[10px] text-stone-400 font-mono">05</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Energy Balance Summary Card -->
+      <div class="pointer-events-auto villa-panel rounded-2xl p-3 hidden lg:block">
+        <div class="text-[11px] font-bold uppercase tracking-wider text-stone-500 mb-2">Live Power Flow</div>
+        <div class="space-y-2 text-xs">
+          <div class="flex items-center justify-between">
+            <span class="text-stone-600 flex items-center gap-1.5">
+              <span class="w-2 h-2 rounded-full bg-terracotta"></span> Home Load
+            </span>
+            <span id="summary-load" class="font-mono font-bold text-charcoal">0.00 kW</span>
+          </div>
+          <div class="flex items-center justify-between">
+            <span class="text-stone-600 flex items-center gap-1.5">
+              <span class="w-2 h-2 rounded-full bg-emeraldAccent"></span> Rooftop Solar PV
+            </span>
+            <span id="summary-solar" class="font-mono font-bold text-emeraldAccent">-0.00 kW</span>
+          </div>
+          <div class="pt-1.5 border-t border-stone-200/80 flex items-center justify-between">
+            <span class="font-semibold text-charcoal">Grid Net</span>
+            <span id="summary-net-badge" class="font-mono font-bold px-2 py-0.5 rounded-lg bg-terracotta/15 text-terracotta">+0.00 kW</span>
+          </div>
+        </div>
+        <p class="mt-2.5 text-[11px] text-stone-500 leading-relaxed">
+          Click any 3D appliance inside the villa or use the switches on the right to inspect load & meter recording.
+        </p>
+      </div>
+
+    </aside>
+
+    <!-- RIGHT-HAND DIGITAL SMART METER CONSOLE & APPLIANCE CONTROLLER -->
+    <aside class="relative lg:fixed lg:top-20 lg:right-5 lg:bottom-5 z-20 px-3 py-3 lg:p-0 lg:w-[390px] flex flex-col gap-3 pointer-events-none">
+      <div class="pointer-events-auto villa-panel rounded-3xl p-4 flex flex-col gap-3.5 lg:h-full lg:overflow-y-auto">
+        
+        <!-- 1. Realistic Digital Smart Meter LCD Console -->
+        <div class="rounded-2xl bg-[#292524] p-3 text-stone-200 shadow-lg border border-stone-700">
+          <!-- Meter Top Nameplate -->
+          <div class="flex items-center justify-between text-[10px] font-mono tracking-wider text-stone-400 pb-2 border-b border-stone-700/80">
+            <div class="flex items-center gap-2">
+              <span id="meter-pulse-led" class="w-2.5 h-2.5 rounded-full bg-amber-400 meter-led-blink shadow-[0_0_8px_#fbbf24]"></span>
+              <span class="font-bold text-stone-200">DLMS-CAT6 SMART METER</span>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <span>1000 imp/kWh</span>
+              <button id="btn-sim-speed" onclick="toggleSimSpeed()" title="Toggle Simulation Speed (1x Real-time vs 60x Fast Tick)" class="px-1.5 py-0.5 rounded bg-stone-700 hover:bg-stone-600 text-[10px] text-amber-300 font-bold transition-colors">
+                1x
+              </button>
+            </div>
+          </div>
+
+          <!-- Backlit LCD Display -->
+          <div class="lcd-screen rounded-xl p-3 mt-2.5 font-mono">
+            <!-- Top LCD Row: Direction Mode & Tariff -->
+            <div class="flex items-center justify-between text-[10px] font-bold opacity-80 border-b border-[#142418]/20 pb-1">
+              <span id="lcd-flow-mode">MODE: GRID IMPORT (+P)</span>
+              <span id="lcd-clock">15:15:00</span>
+            </div>
+
+            <!-- Main Cumulative kWh Register -->
+            <div class="mt-2 flex items-baseline justify-between">
+              <div>
+                <div class="text-[9px] uppercase tracking-widest opacity-75 font-bold">CUMULATIVE IMPORT/NET</div>
+                <div id="lcd-kwh" class="text-2xl sm:text-[26px] font-bold tracking-tight leading-none mt-0.5">04821.450</div>
+              </div>
+              <span class="text-xs font-bold px-1.5 py-0.5 rounded bg-[#142418]/10">kWh</span>
+            </div>
+
+            <!-- Live Net Power & Session Cost -->
+            <div class="mt-2.5 pt-2 border-t border-[#142418]/20 grid grid-cols-2 gap-2">
+              <div class="bg-[#142418]/10 rounded-lg px-2 py-1.5">
+                <div class="text-[9px] uppercase opacity-75 font-bold">LIVE NET POWER</div>
+                <div id="lcd-net-kw" class="text-base font-bold text-[#9A3412] mt-0.5">+0.00 kW</div>
+              </div>
+              <div class="bg-[#142418]/10 rounded-lg px-2 py-1.5">
+                <div class="text-[9px] uppercase opacity-75 font-bold">SESSION COST (₹7.5/u)</div>
+                <div id="lcd-cost" class="text-base font-bold mt-0.5">₹ 0.00</div>
+              </div>
+            </div>
+
+            <!-- Electrical Parameters Grid: V, A, PF, Hz -->
+            <div class="mt-2 grid grid-cols-4 gap-1.5 text-center pt-1.5 border-t border-[#142418]/20">
+              <div>
+                <div class="text-[8px] opacity-70 font-bold">VOLT</div>
+                <div id="lcd-volts" class="text-xs font-bold">230.4V</div>
+              </div>
+              <div>
+                <div class="text-[8px] opacity-70 font-bold">CURR</div>
+                <div id="lcd-amps" class="text-xs font-bold">0.0A</div>
+              </div>
+              <div>
+                <div class="text-[8px] opacity-70 font-bold">PF</div>
+                <div id="lcd-pf" class="text-xs font-bold">0.98</div>
+              </div>
+              <div>
+                <div class="text-[8px] opacity-70 font-bold">FREQ</div>
+                <div id="lcd-freq" class="text-xs font-bold">50.0Hz</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. Interactive Villa Appliances & Solar PV Switches -->
+        <div>
+          <div class="flex items-center justify-between mb-2">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-stone-600">Villa Circuits & Appliances</h2>
+            <div class="flex items-center gap-1">
+              <button onclick="setAllAppliances(true)" class="text-[10px] font-semibold px-2 py-0.5 rounded-lg bg-stone-200/80 hover:bg-stone-300 text-charcoal transition-colors">All On</button>
+              <button onclick="setAllAppliances(false)" class="text-[10px] font-semibold px-2 py-0.5 rounded-lg bg-stone-200/80 hover:bg-stone-300 text-charcoal transition-colors">Eco Off</button>
+            </div>
+          </div>
+
+          <div id="appliance-list" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-1.5">
+            <!-- Populated dynamically via JS for exact state sync -->
+          </div>
+        </div>
+
+        <!-- 3. Timestamped Smart Meter Recording Log -->
+        <div class="flex-1 min-h-[130px] flex flex-col">
+          <div class="flex items-center justify-between mb-1.5">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-stone-600 flex items-center gap-1.5">
+              <span class="w-1.5 h-1.5 rounded-full bg-terracotta"></span>
+              Smart Meter Event Log
+            </h2>
+            <button onclick="clearMeterLog()" class="text-[10px] text-stone-500 hover:text-terracotta font-medium">Clear</button>
+          </div>
+          <div id="meter-log-list" class="flex-1 overflow-y-auto rounded-2xl bg-stone-900/5 border border-stone-200/80 p-2 space-y-1.5 font-mono text-[11px] max-h-40 lg:max-h-none">
+            <!-- Live log entries -->
+          </div>
+        </div>
+
+      </div>
+    </aside>
+
+    <!-- BOTTOM ROLLING kW RECORDER GRAPH (Centered between left & right panels on desktop) -->
+    <section class="relative lg:fixed lg:bottom-5 lg:left-5 lg:right-[422px] z-20 px-3 pb-4 lg:p-0 pointer-events-none">
+      <div class="pointer-events-auto villa-panel rounded-2xl px-4 py-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-bold text-charcoal">Live Rolling kW Telemetry</span>
+            <span class="text-[10px] font-mono text-stone-500 hidden sm:inline">(60s Window • 1Hz Sample)</span>
+          </div>
+          <div class="flex items-center gap-3 text-[11px] font-medium">
+            <span class="flex items-center gap-1 text-charcoal">
+              <span class="w-2.5 h-1 rounded-full bg-terracotta"></span> Load (kW)
+            </span>
+            <span class="flex items-center gap-1 text-emeraldAccent">
+              <span class="w-2.5 h-1 rounded-full bg-emeraldAccent"></span> Solar PV (kW)
+            </span>
+            <span class="flex items-center gap-1 text-stone-600">
+              <span class="w-2.5 h-1 rounded-full bg-charcoal"></span> Net Grid (kW)
+            </span>
+          </div>
+        </div>
+        <div class="w-full h-20 sm:h-24 relative">
+          <canvas id="telemetry-chart" class="w-full h-full block rounded-xl"></canvas>
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <script>
+    /**
+     * VillaGrid 3D — Smart Home Digital Meter & Appliance Energy Monitor
+     * Architecture:
+     * 1. Centralized reactive simulation state (appliances, solar PV, cumulative kWh, voltage, current, cost, history buffer).
+     * 2. Three.js G+1 Cutaway Architectural Villa with interactive appliances, animated ceiling fan, cool AC airflow particles,
+     *    glowing induction coils, OLED TV screen, EV charger cable, rooftop solar PV array, and dynamic 3D Digital Smart Meter LCD.
+     * 3. Animated 3D power conduit pulses flowing from Meter -> Appliances (or Roof Solar -> Meter/Home when exporting).
+     * 4. Synchronized HTML5 Canvas Digital Meter Texture + Right-Hand LCD Console + Rolling kW Recorder Chart + 2D Fallback.
+     */
+
+    // =========================================================================
+    // 1. STATE & APPLIANCE DEFINITIONS
+    // =========================================================================
+    const TARIFF_INR_PER_KWH = 7.50;
+
+    const AMBIENCE_CONFIGS = {
+      morning: {
+        label: 'Morning Sun',
+        bgHex: 0xFAF7F2,
+        fogHex: 0xFAF7F2,
+        sunColor: 0xFFF5E4,
+        sunIntensity: 1.35,
+        sunPos: [18, 26, 20],
+        hemiSky: 0xFFFDF9,
+        hemiGround: 0xD6C7B2,
+        hemiIntensity: 0.85,
+        interiorLightIntensity: 0.25,
+        interiorLightColor: 0xFFE8C2,
+        windowEmissive: 0.08,
+        solarFactor: 1.0, // Full 3.20 kW generation
+      },
+      golden: {
+        label: 'Golden Courtyard',
+        bgHex: 0xF5E6D3,
+        fogHex: 0xF5E6D3,
+        sunColor: 0xFFAE52,
+        sunIntensity: 1.45,
+        sunPos: [-22, 14, 18],
+        hemiSky: 0xFDE6C4,
+        hemiGround: 0xB8926A,
+        hemiIntensity: 0.72,
+        interiorLightIntensity: 0.65,
+        interiorLightColor: 0xFFB86C,
+        windowEmissive: 0.25,
+        solarFactor: 0.75, // 2.40 kW golden hour generation
+      },
+      evening: {
+        label: 'Cozy Evening Lounge',
+        bgHex: 0x2B2623,
+        fogHex: 0x2B2623,
+        sunColor: 0x7C8DB5,
+        sunIntensity: 0.42,
+        sunPos: [-15, 20, -16],
+        hemiSky: 0x4A4440,
+        hemiGround: 0x26211E,
+        hemiIntensity: 0.48,
+        interiorLightIntensity: 1.55,
+        interiorLightColor: 0xFFAA4C,
+        windowEmissive: 0.65,
+        solarFactor: 0.0, // 0.00 kW at night
+      }
+    };
+
+    // Appliances & Rooftop Solar PV definitions
+    const APPLIANCES = [
+      {
+        id: 'solar',
+        name: '4kW Rooftop Solar PV',
+        room: 'Terrace Roof',
+        baseKw: 3.20,
+        isGenerator: true,
+        active: true,
+        icon: '☀️',
+        accent: '#0D9488'
+      },
+      {
+        id: 'tv',
+        name: '65" OLED Smart TV',
+        room: 'Ground • Living Lounge',
+        baseKw: 0.18,
+        isGenerator: false,
+        active: true,
+        icon: '📺',
+        accent: '#C2410C'
+      },
+      {
+        id: 'fan',
+        name: 'BLDC Ceiling Fan',
+        room: 'Ground • Living Lounge',
+        baseKw: 0.08,
+        isGenerator: false,
+        active: true,
+        icon: '🌀',
+        accent: '#C2410C'
+      },
+      {
+        id: 'fridge',
+        name: 'Double-Door Refrigerator',
+        room: 'Ground • Modular Kitchen',
+        baseKw: 0.25,
+        isGenerator: false,
+        active: true,
+        icon: '🧊',
+        accent: '#C2410C'
+      },
+      {
+        id: 'induction',
+        name: 'Induction Cooktop',
+        room: 'Ground • Kitchen Island',
+        baseKw: 2.10,
+        isGenerator: false,
+        active: false,
+        icon: '🍳',
+        accent: '#C2410C'
+      },
+      {
+        id: 'ac',
+        name: '1.5T Inverter Split AC',
+        room: '1st Floor • Master Bedroom',
+        baseKw: 1.55,
+        isGenerator: false,
+        active: true,
+        icon: '❄️',
+        accent: '#C2410C'
+      },
+      {
+        id: 'geyser',
+        name: 'Storage Water Geyser',
+        room: '1st Floor • Attached Bath',
+        baseKw: 2.00,
+        isGenerator: false,
+        active: false,
+        icon: '🚿',
+        accent: '#C2410C'
+      },
+      {
+        id: 'ev',
+        name: '7.4kW EV Wallbox Charger',
+        room: 'Side • Covered Carport',
+        baseKw: 7.40,
+        isGenerator: false,
+        active: false,
+        icon: '⚡',
+        accent: '#C2410C'
+      }
+    ];
+
+    const state = {
+      ambience: 'morning',
+      roofLifted: false,
+      roofLiftProgress: 0,
+      simSpeed: 1, // 1x real-time or 60x fast demo
+      cumulativeKwh: 4821.450,
+      sessionKwh: 0,
+      voltage: 230.4,
+      current: 0,
+      pf: 0.98,
+      frequency: 50.00,
+      loadKw: 0,
+      solarKw: 0,
+      netKw: 0,
+      activeCamera: 'full',
+      history: {
+        load: Array(60).fill(0),
+        solar: Array(60).fill(0),
+        net: Array(60).fill(0)
+      }
+    };
+
+    // =========================================================================
+    // 2. POWER CALCULATION & LOGGING ENGINE
+    // =========================================================================
+    function computeInstantPower() {
+      let totalLoad = 0;
+      let totalSolar = 0;
+      const amb = AMBIENCE_CONFIGS[state.ambience];
+
+      APPLIANCES.forEach(item => {
+        if (!item.active) return;
+        if (item.isGenerator) {
+          totalSolar += item.baseKw * amb.solarFactor;
+        } else {
+          totalLoad += item.baseKw;
+        }
+      });
+
+      state.loadKw = Number(totalLoad.toFixed(2));
+      state.solarKw = Number(totalSolar.toFixed(2));
+      state.netKw = Number((state.loadKw - state.solarKw).toFixed(2));
+
+      // Realistic voltage droop/rise depending on net import/export
+      const baseV = 230.4 - (state.netKw * 0.35) + (Math.sin(Date.now() * 0.002) * 0.25);
+      state.voltage = Number(baseV.toFixed(1));
+      state.pf = state.loadKw > 0.2 ? 0.98 : 0.95;
+      state.frequency = Number((50.00 + Math.sin(Date.now() * 0.0015) * 0.02).toFixed(2));
+      state.current = Number((Math.abs(state.netKw) * 1000 / (state.voltage * state.pf)).toFixed(1));
+    }
+
+    function formatTimeNow() {
+      const now = new Date();
+      return now.toTimeString().split(' ')[0];
+    }
+
+    function addMeterLog(message, deltaStr, isExport = false) {
+      const logContainer = document.getElementById('meter-log-list');
+      if (!logContainer) return;
+
+      const entry = document.createElement('div');
+      entry.className = 'flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white/80 border border-stone-200/70 text-charcoal shadow-2xs';
+      const badgeColor = isExport
+        ? 'text-emeraldAccent bg-emeraldAccent/10'
+        : deltaStr.startsWith('+')
+          ? 'text-terracotta bg-terracotta/10'
+          : 'text-stone-600 bg-stone-200/70';
+
+      entry.innerHTML = `
+        <div class="truncate">
+          <span class="text-[10px] text-stone-400 mr-1.5">${formatTimeNow()}</span>
+          <span class="font-semibold">${message}</span>
+        </div>
+        <span class="shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded ${badgeColor}">${deltaStr}</span>
+      `;
+      logContainer.prepend(entry);
+
+      // Keep latest 25 log items
+      while (logContainer.children.length > 25) {
+        logContainer.removeChild(logContainer.lastChild);
+      }
+    }
+
+    window.clearMeterLog = function () {
+      const logContainer = document.getElementById('meter-log-list');
+      if (logContainer) {
+        logContainer.innerHTML = '';
+        addMeterLog('Log cleared by operator', '0.00 kW', false);
+      }
+    };
+
+    // =========================================================================
+    // 3. UI RENDERING & INTERACTION HANDLERS
+    // =========================================================================
+    function renderApplianceCards() {
+      const container = document.getElementById('appliance-list');
+      if (!container) return;
+      const amb = AMBIENCE_CONFIGS[state.ambience];
+
+      container.innerHTML = APPLIANCES.map(item => {
+        const effectiveKw = item.isGenerator ? (item.baseKw * amb.solarFactor) : item.baseKw;
+        const kwText = item.isGenerator
+          ? `-${effectiveKw.toFixed(2)} kW`
+          : `+${effectiveKw.toFixed(2)} kW`;
+
+        const activeBg = item.active
+          ? (item.isGenerator ? 'bg-emeraldAccent/10 border-emeraldAccent/40' : 'bg-white border-terracotta/35 shadow-2xs')
+          : 'bg-stone-100/70 border-stone-200/70 opacity-75';
+
+        const pillBg = item.active
+          ? (item.isGenerator ? 'bg-emeraldAccent text-white' : 'bg-terracotta text-white')
+          : 'bg-stone-300 text-stone-700';
+
+        return `
+          <button
+            onclick="toggleAppliance('${item.id}')"
+            class="w-full text-left px-3 py-2 rounded-xl border transition-all flex items-center justify-between gap-2 hover:border-charcoal/30 active:scale-[0.99] ${activeBg}"
+          >
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="text-base shrink-0">${item.icon}</span>
+              <div class="truncate">
+                <div class="text-xs font-semibold text-charcoal truncate">${item.name}</div>
+                <div class="text-[10px] text-stone-500 truncate">${item.room}</div>
+              </div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <span class="font-mono text-[11px] font-bold ${item.isGenerator ? 'text-emeraldAccent' : 'text-charcoal'}">${kwText}</span>
+              <span class="text-[10px] font-bold px-2 py-0.5 rounded-full uppercase ${pillBg}">
+                ${item.active ? 'ON' : 'OFF'}
+              </span>
+            </div>
+          </button>
+        `;
+      }).join('');
+    }
+
+    function updateDigitalMeterUI() {
+      computeInstantPower();
+
+      const isExporting = state.netKw < -0.005;
+      const netPrefix = state.netKw > 0 ? '+' : '';
+      const netFormatted = `${netPrefix}${state.netKw.toFixed(2)} kW`;
+
+      // Right-hand LCD Console updates
+      const lcdMode = document.getElementById('lcd-flow-mode');
+      const lcdClock = document.getElementById('lcd-clock');
+      const lcdKwh = document.getElementById('lcd-kwh');
+      const lcdNetKw = document.getElementById('lcd-net-kw');
+      const lcdCost = document.getElementById('lcd-cost');
+      const lcdVolts = document.getElementById('lcd-volts');
+      const lcdAmps = document.getElementById('lcd-amps');
+      const lcdPf = document.getElementById('lcd-pf');
+      const lcdFreq = document.getElementById('lcd-freq');
+      const meterLed = document.getElementById('meter-pulse-led');
+
+      if (lcdMode) {
+        lcdMode.textContent = isExporting ? 'MODE: SOLAR EXPORT (-P)' : 'MODE: GRID IMPORT (+P)';
+      }
+      if (lcdClock) lcdClock.textContent = formatTimeNow();
+      if (lcdKwh) lcdKwh.textContent = state.cumulativeKwh.toFixed(3).padStart(9, '0');
+      if (lcdNetKw) {
+        lcdNetKw.textContent = netFormatted;
+        lcdNetKw.style.color = isExporting ? '#0F766E' : '#9A3412';
+      }
+      if (lcdCost) {
+        const sessionInr = Math.max(0, state.sessionKwh * TARIFF_INR_PER_KWH);
+        lcdCost.textContent = `₹ ${sessionInr.toFixed(2)}`;
+      }
+      if (lcdVolts) lcdVolts.textContent = `${state.voltage.toFixed(1)}V`;
+      if (lcdAmps) lcdAmps.textContent = `${state.current.toFixed(1)}A`;
+      if (lcdPf) lcdPf.textContent = state.pf.toFixed(2);
+      if (lcdFreq) lcdFreq.textContent = `${state.frequency.toFixed(2)}Hz`;
+
+      if (meterLed) {
+        meterLed.style.backgroundColor = isExporting ? '#10B981' : '#F59E0B';
+        const speedSec = Math.max(0.18, 1.4 - Math.abs(state.netKw) * 0.12);
+        meterLed.style.animationDuration = `${speedSec.toFixed(2)}s`;
+      }
+
+      // Left summary panel updates
+      const sumLoad = document.getElementById('summary-load');
+      const sumSolar = document.getElementById('summary-solar');
+      const sumNet = document.getElementById('summary-net-badge');
+      if (sumLoad) sumLoad.textContent = `${state.loadKw.toFixed(2)} kW`;
+      if (sumSolar) sumSolar.textContent = `-${state.solarKw.toFixed(2)} kW`;
+      if (sumNet) {
+        sumNet.textContent = netFormatted;
+        sumNet.className = isExporting
+          ? 'font-mono font-bold px-2 py-0.5 rounded-lg bg-emeraldAccent/15 text-emeraldAccent'
+          : 'font-mono font-bold px-2 py-0.5 rounded-lg bg-terracotta/15 text-terracotta';
+      }
+
+      // Update 2D SVG Fallback indicators if visible
+      update2DFallbackUI(netFormatted, isExporting);
+
+      // Update 3D Digital Meter CanvasTexture
+      update3DMeterCanvasTexture(netFormatted, isExporting);
+    }
+
+    function update2DFallbackUI(netFormatted, isExporting) {
+      const svgMeterKw = document.getElementById('svg-meter-kw');
+      if (svgMeterKw) {
+        svgMeterKw.textContent = netFormatted;
+        svgMeterKw.setAttribute('fill', isExporting ? '#0D9488' : '#C2410C');
+      }
+      APPLIANCES.forEach(item => {
+        const el = document.getElementById(`svg-${item.id}`);
+        if (el) {
+          el.setAttribute('fill', item.active ? (item.isGenerator ? '#0D9488' : '#C2410C') : '#78716C');
+        }
+      });
+    }
+
+    window.toggleAppliance = function (id) {
+      const item = APPLIANCES.find(a => a.id === id);
+      if (!item) return;
+
+      item.active = !item.active;
+      const amb = AMBIENCE_CONFIGS[state.ambience];
+      const effKw = item.isGenerator ? (item.baseKw * amb.solarFactor) : item.baseKw;
+
+      const deltaStr = item.isGenerator
+        ? (item.active ? `-${effKw.toFixed(2)} kW` : `+${effKw.toFixed(2)} kW`)
+        : (item.active ? `+${effKw.toFixed(2)} kW` : `-${effKw.toFixed(2)} kW`);
+
+      addMeterLog(
+        `${item.name} → ${item.active ? 'ON' : 'OFF'}`,
+        deltaStr,
+        item.isGenerator && item.active
+      );
+
+      renderApplianceCards();
+      updateDigitalMeterUI();
+      sync3DApplianceVisuals();
+    };
+
+    window.setAllAppliances = function (turnOn) {
+      APPLIANCES.forEach(item => {
+        if (!item.isGenerator) {
+          item.active = turnOn;
+        }
+      });
+      addMeterLog(turnOn ? 'All Villa Loads → ON' : 'Eco Standby → Loads OFF', turnOn ? '+11.56 kW' : '0.00 kW', !turnOn);
+      renderApplianceCards();
+      updateDigitalMeterUI();
+      sync3DApplianceVisuals();
+    };
+
+    window.toggleSimSpeed = function () {
+      state.simSpeed = state.simSpeed === 1 ? 60 : 1;
+      const btn = document.getElementById('btn-sim-speed');
+      if (btn) btn.textContent = `${state.simSpeed}x`;
+      addMeterLog(`Meter Tick Rate → ${state.simSpeed}x`, state.simSpeed === 60 ? 'FAST' : 'REALTIME', false);
+    };
+
+    // =========================================================================
+    // 4. ROLLING kW RECORDER CHART (HTML5 2D CANVAS)
+    // =========================================================================
+    function drawTelemetryChart() {
+      const canvas = document.getElementById('telemetry-chart');
+      if (!canvas) return;
+
+      const rect = canvas.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.max(200, Math.floor(rect.width));
+      const h = Math.max(60, Math.floor(rect.height));
+
+      if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+        canvas.width = w * dpr;
+        canvas.height = h * dpr;
+      }
+
+      const ctx = canvas.getContext('2d');
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, w, h);
+
+      const padLeft = 34;
+      const padRight = 10;
+      const padTop = 8;
+      const padBottom = 14;
+      const plotW = w - padLeft - padRight;
+      const plotH = h - padTop - padBottom;
+
+      // Range: -4 kW (export) to +12 kW (import)
+      const minVal = -4;
+      const maxVal = 12;
+      const valToY = (v) => padTop + plotH * (1 - (v - minVal) / (maxVal - minVal));
+
+      // Horizontal gridlines
+      ctx.strokeStyle = 'rgba(28, 25, 23, 0.08)';
+      ctx.lineWidth = 1;
+      ctx.font = '9px "JetBrains Mono", monospace';
+      ctx.fillStyle = '#78716C';
+      ctx.textAlign = 'right';
+
+      [-4, 0, 4, 8, 12].forEach(tick => {
+        const y = Math.round(valToY(tick)) + 0.5;
+        ctx.beginPath();
+        ctx.moveTo(padLeft, y);
+        ctx.lineTo(w - padRight, y);
+        ctx.stroke();
+        ctx.fillText(`${tick}k`, padLeft - 5, y + 3);
+      });
+
+      // Zero baseline emphasis
+      const zeroY = Math.round(valToY(0)) + 0.5;
+      ctx.strokeStyle = 'rgba(28, 25, 23, 0.22)';
+      ctx.beginPath();
+      ctx.moveTo(padLeft, zeroY);
+      ctx.lineTo(w - padRight, zeroY);
+      ctx.stroke();
+
+      const drawSeries = (arr, color, fillAlpha = 0) => {
+        if (!arr.length) return;
+        ctx.beginPath();
+        arr.forEach((val, idx) => {
+          const x = padLeft + (idx / (arr.length - 1)) * plotW;
+          const y = valToY(Math.max(minVal, Math.min(maxVal, val)));
+          if (idx === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        if (fillAlpha > 0) {
+          ctx.lineTo(padLeft + plotW, zeroY);
+          ctx.lineTo(padLeft, zeroY);
+          ctx.closePath();
+          ctx.fillStyle = fillAlpha;
+          ctx.fill();
+        }
+      };
+
+      // Solar PV (Green)
+      drawSeries(state.history.solar, '#0D9488', 'rgba(13, 148, 136, 0.12)');
+      // Home Load (Terracotta)
+      drawSeries(state.history.load, '#C2410C', 'rgba(194, 65, 12, 0.10)');
+      // Net Grid Power (Charcoal)
+      drawSeries(state.history.net, '#1C1917', 0);
+
+      ctx.restore();
+    }
+
+    // =========================================================================
+    // 5. THREE.JS 3D ARCHITECTURAL VILLA & DIGITAL METER SCENE
+    // =========================================================================
+    let scene, camera, renderer, controls;
+    let sunLight, hemiLight;
+    let interiorLights = [];
+    let windowGlassMats = [];
+    let roofGroup;
+    let fanBladesGroup;
+    let acAirflowParticles = [];
+    let conduitPulses = [];
+    let meterLcdTexture, meterLcdCanvas, meterLcdCtx;
+    let interactiveObjects = []; // Meshes with userData.applianceId or 'meter'
+    let hoveredObj = null;
+
+    // Camera animation targets
+    const CAMERA_PRESETS = {
+      full: { pos: [17.5, 13.5, 19.5], target: [0.5, 3.0, 0.0] },
+      meter: { pos: [-7.2, 3.3, 11.4], target: [-6.8, 2.35, 7.6] },
+      ground: { pos: [3.2, 4.6, 12.8], target: [-0.5, 1.8, 0.5] },
+      first: { pos: [3.5, 8.6, 12.2], target: [-0.5, 5.2, 0.5] },
+      carport: { pos: [12.8, 4.8, 10.5], target: [6.8, 1.8, 1.0] }
+    };
+    let camLerpActive = false;
+    let desiredCamPos = new THREE.Vector3(...CAMERA_PRESETS.full.pos);
+    let desiredCamTarget = new THREE.Vector3(...CAMERA_PRESETS.full.target);
+
+    // References to 3D appliance visual parts for live state updates
+    const visuals3D = {
+      tvScreenMat: null,
+      inductionBurners: [],
+      acFlap: null,
+      acLedMat: null,
+      geyserLedMat: null,
+      evLedMat: null,
+      evScreenMat: null,
+      solarCellsMat: null,
+      fridgeLedMat: null,
+    };
+
+    function create3DMeterCanvas() {
+      meterLcdCanvas = document.createElement('canvas');
+      meterLcdCanvas.width = 512;
+      meterLcdCanvas.height = 320;
+      meterLcdCtx = meterLcdCanvas.getContext('2d');
+      meterLcdTexture = new THREE.CanvasTexture(meterLcdCanvas);
+      meterLcdTexture.anisotropy = 4;
+      update3DMeterCanvasTexture('+0.00 kW', false);
+    }
+
+    function update3DMeterCanvasTexture(netFormatted, isExporting) {
+      if (!meterLcdCtx || !meterLcdTexture) return;
+      const ctx = meterLcdCtx;
+
+      // Backlit olive-sage LCD background
+      ctx.fillStyle = '#C9D8C5';
+      ctx.fillRect(0, 0, 512, 320);
+
+      // Border frame
+      ctx.strokeStyle = '#1C2E20';
+      ctx.lineWidth = 8;
+      ctx.strokeRect(8, 8, 496, 304);
+
+      // Header bar
+      ctx.fillStyle = '#1C2E20';
+      ctx.fillRect(20, 20, 472, 38);
+      ctx.fillStyle = '#D9E6D5';
+      ctx.font = 'bold 20px "JetBrains Mono", monospace';
+      ctx.fillText(isExporting ? 'DLMS METER • SOLAR EXPORT' : 'DLMS METER • GRID IMPORT', 32, 46);
+
+      // Cumulative kWh
+      ctx.fillStyle = '#142418';
+      ctx.font = 'bold 18px "JetBrains Mono", monospace';
+      ctx.fillText('TOTAL ENERGY REGISTER', 28, 92);
+
+      ctx.font = 'bold 54px "JetBrains Mono", monospace';
+      ctx.fillText(`${state.cumulativeKwh.toFixed(3).padStart(9, '0')} kWh`, 28, 152);
+
+      // Divider
+      ctx.fillStyle = 'rgba(20, 36, 24, 0.25)';
+      ctx.fillRect(28, 172, 456, 3);
+
+      // Live Net Power
+      ctx.fillStyle = isExporting ? '#0F766E' : '#9A3412';
+      ctx.font = 'bold 42px "JetBrains Mono", monospace';
+      ctx.fillText(`NET: ${netFormatted}`, 28, 224);
+
+      // Bottom V / A / Hz row
+      ctx.fillStyle = '#142418';
+      ctx.font = 'bold 22px "JetBrains Mono", monospace';
+      ctx.fillText(`${state.voltage.toFixed(1)}V   ${state.current.toFixed(1)}A   PF ${state.pf}   50Hz`, 28, 280);
+
+      meterLcdTexture.needsUpdate = true;
+    }
+
+    function init3DScene() {
+      const container = document.getElementById('canvas-container');
+      if (!container) return false;
+
+      try {
+        // Check WebGL availability
+        const testCanvas = document.createElement('canvas');
+        const gl = testCanvas.getContext('webgl') || testCanvas.getContext('experimental-webgl');
+        if (!gl || typeof THREE === 'undefined') {
+          throw new Error('WebGL unavailable');
+        }
+
+        scene = new THREE.Scene();
+        scene.background = new THREE.Color(AMBIENCE_CONFIGS.morning.bgHex);
+        scene.fog = new THREE.FogExp2(AMBIENCE_CONFIGS.morning.fogHex, 0.011);
+
+        const width = container.clientWidth || window.innerWidth;
+        const height = container.clientHeight || window.innerHeight;
+
+        camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 150);
+        camera.position.set(...CAMERA_PRESETS.full.pos);
+
+        renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+        renderer.setSize(width, height);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.outputEncoding = THREE.sRGBEncoding;
+        container.appendChild(renderer.domElement);
+
+        controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.target.set(...CAMERA_PRESETS.full.target);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.07;
+        controls.maxPolarAngle = Math.PI / 2 - 0.03;
+        controls.minDistance = 4;
+        controls.maxDistance = 42;
+        controls.addEventListener('start', () => {
+          camLerpActive = false;
+        });
+
+        setupLighting();
+        buildArchitecturalVilla();
+        setupRaycasting(renderer.domElement);
+
+        window.addEventListener('resize', onWindowResize);
+        return true;
+      } catch (err) {
+        console.warn('3D WebGL initialization failed, switching to 2D architectural schematic fallback:', err);
+        const fallback = document.getElementById('fallback-2d');
+        if (fallback) fallback.classList.remove('hidden');
+        return false;
+      }
+    }
+
+    function setupLighting() {
+      const cfg = AMBIENCE_CONFIGS.morning;
+      hemiLight = new THREE.HemisphereLight(cfg.hemiSky, cfg.hemiGround, cfg.hemiIntensity);
+      scene.add(hemiLight);
+
+      sunLight = new THREE.DirectionalLight(cfg.sunColor, cfg.sunIntensity);
+      sunLight.position.set(...cfg.sunPos);
+      sunLight.castShadow = true;
+      sunLight.shadow.mapSize.width = 2048;
+      sunLight.shadow.mapSize.height = 2048;
+      sunLight.shadow.camera.near = 2;
+      sunLight.shadow.camera.far = 65;
+      const d = 16;
+      sunLight.shadow.camera.left = -d;
+      sunLight.shadow.camera.right = d;
+      sunLight.shadow.camera.top = d;
+      sunLight.shadow.camera.bottom = -d;
+      sunLight.shadow.bias = -0.0005;
+      scene.add(sunLight);
+    }
+
+    function registerInteractive(mesh, applianceId, label) {
+      mesh.userData.applianceId = applianceId;
+      mesh.userData.label = label;
+      interactiveObjects.push(mesh);
+    }
+
+    function buildArchitecturalVilla() {
+      // Reusable Architectural Materials
+      const matSandstonePlinth = new THREE.MeshStandardMaterial({ color: 0xDFD7C8, roughness: 0.85 });
+      const matStuccoWall = new THREE.MeshStandardMaterial({ color: 0xFAF6EE, roughness: 0.75 });
+      const matTerracotta = new THREE.MeshStandardMaterial({ color: 0xC2410C, roughness: 0.65 });
+      const matCharcoal = new THREE.MeshStandardMaterial({ color: 0x292524, roughness: 0.55 });
+      const matWarmWood = new THREE.MeshStandardMaterial({ color: 0x9A6B43, roughness: 0.6 });
+      const matLightOak = new THREE.MeshStandardMaterial({ color: 0xD4B48C, roughness: 0.65 });
+      const matTileFloor = new THREE.MeshStandardMaterial({ color: 0xEFE9DF, roughness: 0.45 });
+      const matBathTile = new THREE.MeshStandardMaterial({ color: 0xDCE8E6, roughness: 0.35 });
+      const matGrass = new THREE.MeshStandardMaterial({ color: 0x8BA870, roughness: 0.9 });
+      const matSteel = new THREE.MeshStandardMaterial({ color: 0xCBD5E1, metalness: 0.7, roughness: 0.25 });
+
+      const matGlass = new THREE.MeshPhysicalMaterial({
+        color: 0xA7F3D0,
+        transparent: true,
+        opacity: 0.28,
+        roughness: 0.1,
+        metalness: 0.1
+      });
+      windowGlassMats.push(matGlass);
+
+      // -----------------------------------------------------------------------
+      // A. COURTYARD PLOT & LANDSCAPING
+      // -----------------------------------------------------------------------
+      const plotBase = new THREE.Mesh(new THREE.BoxGeometry(24, 0.5, 19), matSandstonePlinth);
+      plotBase.position.set(0.5, -0.25, 0.5);
+      plotBase.receiveShadow = true;
+      scene.add(plotBase);
+
+      // Stone walkway & garden strips
+      const frontLawn = new THREE.Mesh(new THREE.BoxGeometry(11.5, 0.08, 4.2), matGrass);
+      frontLawn.position.set(-1.5, 0.04, 7.2);
+      frontLawn.receiveShadow = true;
+      scene.add(frontLawn);
+
+      const driveway = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.08, 15.5), new THREE.MeshStandardMaterial({ color: 0xCFC7B8, roughness: 0.8 }));
+      driveway.position.set(7.4, 0.04, 1.5);
+      driveway.receiveShadow = true;
+      scene.add(driveway);
+
+      // Architectural planter shrubs
+      const shrubMat = new THREE.MeshStandardMaterial({ color: 0x4D7C5B, roughness: 0.85 });
+      [[-4.5, 0.45, 8.6], [2.2, 0.45, 8.6], [-8.8, 0.45, 4.2], [-8.8, 0.45, -2.5]].forEach(([x, y, z]) => {
+        const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(0.55, 1), shrubMat);
+        bush.position.set(x, y, z);
+        bush.castShadow = true;
+        scene.add(bush);
+      });
+
+      // -----------------------------------------------------------------------
+      // B. GROUND FLOOR — LIVING LOUNGE & MODULAR KITCHEN (Cutaway Front/Right)
+      // -----------------------------------------------------------------------
+      const gfFloor = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.3, 8.2), matTileFloor);
+      gfFloor.position.set(-1.6, 0.15, 0.2);
+      gfFloor.receiveShadow = true;
+      scene.add(gfFloor);
+
+      // Back Wall & Left Exterior Wall (Front & Right left open as architectural cutaway)
+      const gfBackWall = new THREE.Mesh(new THREE.BoxGeometry(11.6, 3.4, 0.3), matStuccoWall);
+      gfBackWall.position.set(-1.6, 1.9, -3.75);
+      gfBackWall.castShadow = true;
+      gfBackWall.receiveShadow = true;
+      scene.add(gfBackWall);
+
+      const gfLeftWall = new THREE.Mesh(new THREE.BoxGeometry(0.3, 3.4, 8.2), matStuccoWall);
+      gfLeftWall.position.set(-7.25, 1.9, 0.2);
+      gfLeftWall.castShadow = true;
+      gfLeftWall.receiveShadow = true;
+      scene.add(gfLeftWall);
+
+      // Terracotta Accent Pillar on Left Front Corner
+      const gfFrontLeftPillar = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.4, 0.45), matTerracotta);
+      gfFrontLeftPillar.position.set(-7.2, 1.9, 4.1);
+      gfFrontLeftPillar.castShadow = true;
+      scene.add(gfFrontLeftPillar);
+
+      // Partial Partition between Living Lounge (Left) & Modular Kitchen (Right)
+      const gfDivider = new THREE.Mesh(new THREE.BoxGeometry(0.22, 3.4, 3.4), matStuccoWall);
+      gfDivider.position.set(-1.4, 1.9, -2.0);
+      gfDivider.castShadow = true;
+      scene.add(gfDivider);
+
+      // --- LIVING LOUNGE FURNITURE & APPLIANCES ---
+      // Woven Area Rug
+      const rug = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.04, 3.0), new THREE.MeshStandardMaterial({ color: 0xE2D5C1, roughness: 0.95 }));
+      rug.position.set(-4.3, 0.32, 1.2);
+      rug.receiveShadow = true;
+      scene.add(rug);
+
+      // L-Shaped Modern Sofa
+      const sofaMat = new THREE.MeshStandardMaterial({ color: 0x57534E, roughness: 0.85 });
+      const cushionMat = new THREE.MeshStandardMaterial({ color: 0xD97706, roughness: 0.7 });
+      const sofaMain = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.55, 0.95), sofaMat);
+      sofaMain.position.set(-4.2, 0.58, 2.3);
+      sofaMain.castShadow = true;
+      scene.add(sofaMain);
+
+      const sofaBack = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.65, 0.25), sofaMat);
+      sofaBack.position.set(-4.2, 0.95, 2.65);
+      sofaBack.castShadow = true;
+      scene.add(sofaBack);
+
+      const sofaChaise = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.55, 1.7), sofaMat);
+      sofaChaise.position.set(-5.05, 0.58, 1.2);
+      sofaChaise.castShadow = true;
+      scene.add(sofaChaise);
+
+      const throwPillow = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.38, 0.16), cushionMat);
+      throwPillow.position.set(-3.3, 0.95, 2.42);
+      throwPillow.rotation.z = 0.2;
+      scene.add(throwPillow);
+
+      // Wooden TV Console & Interactive 65" OLED TV
+      const tvConsole = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.52, 0.55), matWarmWood);
+      tvConsole.position.set(-4.2, 0.56, -3.2);
+      tvConsole.castShadow = true;
+      scene.add(tvConsole);
+
+      const tvGroup = new THREE.Group();
+      tvGroup.position.set(-4.2, 1.55, -3.35);
+      const tvBezel = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.22, 0.08), matCharcoal);
+      tvBezel.castShadow = true;
+      visuals3D.tvScreenMat = new THREE.MeshStandardMaterial({
+        color: 0x0F172A,
+        emissive: 0x14B8A6,
+        emissiveIntensity: 0.75,
+        roughness: 0.2
+      });
+      const tvScreen = new THREE.Mesh(new THREE.PlaneGeometry(1.98, 1.12), visuals3D.tvScreenMat);
+      tvScreen.position.z = 0.045;
+      tvGroup.add(tvBezel, tvScreen);
+      scene.add(tvGroup);
+      registerInteractive(tvBezel, 'tv', '65" OLED Smart TV');
+      registerInteractive(tvScreen, 'tv', '65" OLED Smart TV');
+
+      // Animated Spinning Ceiling Fan (Ground Living)
+      const fanGroup = new THREE.Group();
+      fanGroup.position.set(-4.2, 3.35, 0.4);
+      const fanRod = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.45, 12), matCharcoal);
+      fanRod.position.y = -0.22;
+      const fanHub = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.14, 16), matTerracotta);
+      fanHub.position.y = -0.46;
+
+      fanBladesGroup = new THREE.Group();
+      fanBladesGroup.position.y = -0.46;
+      for (let i = 0; i < 3; i++) {
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.03, 0.18), matWarmWood);
+        blade.position.x = 0.68;
+        const pivot = new THREE.Group();
+        pivot.rotation.y = (i * Math.PI * 2) / 3;
+        pivot.add(blade);
+        fanBladesGroup.add(pivot);
+      }
+      fanGroup.add(fanRod, fanHub, fanBladesGroup);
+      scene.add(fanGroup);
+      registerInteractive(fanHub, 'fan', 'BLDC Ceiling Fan');
+
+      // --- MODULAR KITCHEN & INTERIOR STAIRCASE ---
+      // Back Kitchen Counter & Upper Cabinets
+      const counterBase = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.9, 0.75), matLightOak);
+      counterBase.position.set(0.6, 0.75, -3.2);
+      counterBase.castShadow = true;
+      scene.add(counterBase);
+
+      const counterTop = new THREE.Mesh(new THREE.BoxGeometry(3.46, 0.08, 0.82), matCharcoal);
+      counterTop.position.set(0.6, 1.24, -3.2);
+      scene.add(counterTop);
+
+      // Double-Door Stainless-Steel Refrigerator (Interactive)
+      const fridgeGroup = new THREE.Group();
+      fridgeGroup.position.set(3.2, 1.35, -3.1);
+      const fridgeBody = new THREE.Mesh(new THREE.BoxGeometry(1.15, 2.1, 0.85), matSteel);
+      fridgeBody.castShadow = true;
+      const fridgeSeam = new THREE.Mesh(new THREE.BoxGeometry(0.03, 2.02, 0.04), matCharcoal);
+      fridgeSeam.position.set(0, 0, 0.43);
+      visuals3D.fridgeLedMat = new THREE.MeshStandardMaterial({ color: 0x0D9488, emissive: 0x0D9488, emissiveIntensity: 1.0 });
+      const fridgeDisplay = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.34, 0.04), visuals3D.fridgeLedMat);
+      fridgeDisplay.position.set(-0.26, 0.35, 0.43);
+      fridgeGroup.add(fridgeBody, fridgeSeam, fridgeDisplay);
+      scene.add(fridgeGroup);
+      registerInteractive(fridgeBody, 'fridge', 'Double-Door Refrigerator');
+
+      // Kitchen Island with Interactive Induction Cooktop
+      const islandBase = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.88, 1.05), matStuccoWall);
+      islandBase.position.set(0.8, 0.74, -0.3);
+      islandBase.castShadow = true;
+      scene.add(islandBase);
+
+      const islandCounter = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.08, 1.15), matWarmWood);
+      islandCounter.position.set(0.8, 1.22, -0.3);
+      scene.add(islandCounter);
+
+      const inductionPlate = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.05, 0.62), matCharcoal);
+      inductionPlate.position.set(0.8, 1.28, -0.3);
+      scene.add(inductionPlate);
+      registerInteractive(inductionPlate, 'induction', 'Induction Cooktop');
+
+      // Glowing Induction Coils
+      visuals3D.inductionBurners = [];
+      [-0.22, 0.22].forEach(dx => {
+        const ringMat = new THREE.MeshStandardMaterial({
+          color: 0x334155,
+          emissive: 0xEF4444,
+          emissiveIntensity: 0
+        });
+        const ring = new THREE.Mesh(new THREE.RingGeometry(0.08, 0.16, 24), ringMat);
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.set(0.8 + dx, 1.31, -0.3);
+        scene.add(ring);
+        visuals3D.inductionBurners.push(ringMat);
+      });
+
+      // Interior Wooden Staircase leading to 1st Floor
+      const stairGroup = new THREE.Group();
+      for (let s = 0; s < 10; s++) {
+        const step = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.14, 0.34), matWarmWood);
+        step.position.set(3.45, 0.42 + s * 0.33, -1.6 + s * 0.34);
+        step.castShadow = true;
+        step.receiveShadow = true;
+        stairGroup.add(step);
+      }
+      scene.add(stairGroup);
+
+      // -----------------------------------------------------------------------
+      // C. FIRST FLOOR — MASTER BEDROOM, ATTACHED BATH & GLASS BALCONY
+      // -----------------------------------------------------------------------
+      const ffSlab = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.32, 9.2), matStuccoWall);
+      ffSlab.position.set(-1.6, 3.76, 0.7);
+      ffSlab.castShadow = true;
+      ffSlab.receiveShadow = true;
+      scene.add(ffSlab);
+
+      // 1st Floor Back & Left Cutaway Walls
+      const ffBackWall = new THREE.Mesh(new THREE.BoxGeometry(11.6, 3.2, 0.3), matStuccoWall);
+      ffBackWall.position.set(-1.6, 5.5, -3.75);
+      ffBackWall.castShadow = true;
+      scene.add(ffBackWall);
+
+      const ffLeftWall = new THREE.Mesh(new THREE.BoxGeometry(0.3, 3.2, 8.2), matStuccoWall);
+      ffLeftWall.position.set(-7.25, 5.5, 0.2);
+      ffLeftWall.castShadow = true;
+      scene.add(ffLeftWall);
+
+      // Bathroom Partition Wall & Tiled Bath Floor
+      const bathFloor = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.06, 7.8), matBathTile);
+      bathFloor.position.set(2.3, 3.94, 0.1);
+      bathFloor.receiveShadow = true;
+      scene.add(bathFloor);
+
+      const bathDivider = new THREE.Mesh(new THREE.BoxGeometry(0.22, 3.2, 5.4), matStuccoWall);
+      bathDivider.position.set(0.45, 5.5, -1.1);
+      bathDivider.castShadow = true;
+      scene.add(bathDivider);
+
+      // Sleek Front Glass Balcony Railing
+      const balconyGlass = new THREE.Mesh(new THREE.BoxGeometry(11.2, 1.05, 0.08), matGlass);
+      balconyGlass.position.set(-1.6, 4.45, 5.15);
+      scene.add(balconyGlass);
+
+      const balconyRail = new THREE.Mesh(new THREE.BoxGeometry(11.3, 0.08, 0.14), matTerracotta);
+      balconyRail.position.set(-1.6, 5.0, 5.15);
+      scene.add(balconyRail);
+
+      // King-Size Bed with Headboard & Pillows
+      const bedFrame = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.45, 2.6), matWarmWood);
+      bedFrame.position.set(-3.6, 4.15, -2.1);
+      bedFrame.castShadow = true;
+      scene.add(bedFrame);
+
+      const mattress = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.32, 2.45), new THREE.MeshStandardMaterial({ color: 0xFFFDF9, roughness: 0.8 }));
+      mattress.position.set(-3.6, 4.48, -2.05);
+      scene.add(mattress);
+
+      const duvet = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.34, 1.65), new THREE.MeshStandardMaterial({ color: 0xC2410C, roughness: 0.85 }));
+      duvet.position.set(-3.6, 4.5, -1.62);
+      scene.add(duvet);
+
+      const headboard = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.25, 0.18), matCharcoal);
+      headboard.position.set(-3.6, 4.65, -3.42);
+      scene.add(headboard);
+
+      // Wall-Mounted 1.5-Ton Inverter Split AC + Animated Cool Airflow Particles
+      const acGroup = new THREE.Group();
+      acGroup.position.set(-3.6, 6.35, -3.42);
+      const acBody = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.42, 0.34), new THREE.MeshStandardMaterial({ color: 0xFFFFFF, roughness: 0.3 }));
+      acBody.castShadow = true;
+      visuals3D.acLedMat = new THREE.MeshStandardMaterial({ color: 0x0D9488, emissive: 0x0D9488, emissiveIntensity: 1.2 });
+      const acLed = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.04, 0.02), visuals3D.acLedMat);
+      acLed.position.set(0.55, -0.08, 0.18);
+
+      visuals3D.acFlap = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.04, 0.12), matSteel);
+      visuals3D.acFlap.position.set(0, -0.18, 0.15);
+      acGroup.add(acBody, acLed, visuals3D.acFlap);
+      scene.add(acGroup);
+      registerInteractive(acBody, 'ac', '1.5T Inverter Split AC');
+
+      // Cool Airflow Ribbons/Particles under Split AC
+      const airParticleMat = new THREE.MeshBasicMaterial({ color: 0x5EEAD4, transparent: true, opacity: 0.65 });
+      for (let p = 0; p < 14; p++) {
+        const drop = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.28), airParticleMat);
+        drop.userData.offset = p / 14;
+        drop.userData.laneX = -4.15 + (p % 5) * 0.28;
+        scene.add(drop);
+        acAirflowParticles.push(drop);
+      }
+
+      // Attached Bath: Cylindrical Storage Water Geyser (Interactive)
+      const geyserGroup = new THREE.Group();
+      geyserGroup.position.set(2.4, 5.95, -3.22);
+      const geyserTank = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 1.05, 24), new THREE.MeshStandardMaterial({ color: 0xF8FAFC, roughness: 0.25, metalness: 0.2 }));
+      geyserTank.castShadow = true;
+      const geyserCapTop = new THREE.Mesh(new THREE.CylinderGeometry(0.37, 0.37, 0.1, 24), matTerracotta);
+      geyserCapTop.position.y = 0.52;
+      visuals3D.geyserLedMat = new THREE.MeshStandardMaterial({ color: 0xEF4444, emissive: 0xEF4444, emissiveIntensity: 0 });
+      const geyserLed = new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 12), visuals3D.geyserLedMat);
+      geyserLed.position.set(0, -0.25, 0.36);
+      geyserGroup.add(geyserTank, geyserCapTop, geyserLed);
+      scene.add(geyserGroup);
+      registerInteractive(geyserTank, 'geyser', 'Storage Water Geyser');
+
+      // Bathroom Vanity Counter
+      const vanity = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.85, 0.65), matWarmWood);
+      vanity.position.set(2.4, 4.36, -3.15);
+      scene.add(vanity);
+
+      // -----------------------------------------------------------------------
+      // D. TERRACE ROOF & 4kW MONOCRYSTALLINE SOLAR PV ARRAY (Liftable Group)
+      // -----------------------------------------------------------------------
+      roofGroup = new THREE.Group();
+      const roofSlab = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.35, 9.6), matStuccoWall);
+      roofSlab.position.set(-1.6, 7.25, 0.6);
+      roofSlab.castShadow = true;
+      roofSlab.receiveShadow = true;
+      roofGroup.add(roofSlab);
+
+      // Terracotta Roof Parapet Trim
+      const parapetFront = new THREE.Mesh(new THREE.BoxGeometry(12.3, 0.35, 0.25), matTerracotta);
+      parapetFront.position.set(-1.6, 7.55, 5.3);
+      roofGroup.add(parapetFront);
+
+      // 4kW Solar PV Array (2 rows x 4 tilted monocrystalline panels)
+      visuals3D.solarCellsMat = new THREE.MeshStandardMaterial({
+        color: 0x0F172A,
+        emissive: 0x0D9488,
+        emissiveIntensity: 0.25,
+        metalness: 0.75,
+        roughness: 0.2
+      });
+      const panelFrameMat = new THREE.MeshStandardMaterial({ color: 0xE2E8F0, metalness: 0.8, roughness: 0.25 });
+
+      for (let row = 0; row < 2; row++) {
+        for (let col = 0; col < 4; col++) {
+          const pvAssembly = new THREE.Group();
+          pvAssembly.position.set(-5.2 + col * 2.35, 7.78, -1.6 + row * 2.8);
+          pvAssembly.rotation.x = 0.24; // Optimal south tilt
+
+          const frame = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.08, 1.55), panelFrameMat);
+          frame.castShadow = true;
+          const cellSurface = new THREE.Mesh(new THREE.PlaneGeometry(1.98, 1.44), visuals3D.solarCellsMat);
+          cellSurface.rotation.x = -Math.PI / 2;
+          cellSurface.position.y = 0.045;
+
+          pvAssembly.add(frame, cellSurface);
+          roofGroup.add(pvAssembly);
+          registerInteractive(frame, 'solar', '4kW Rooftop Solar PV');
+          registerInteractive(cellSurface, 'solar', '4kW Rooftop Solar PV');
+        }
+      }
+      scene.add(roofGroup);
+
+      // -----------------------------------------------------------------------
+      // E. SIDE COVERED CARPORT, ELECTRIC VEHICLE & 7.4kW EV WALLBOX CHARGER
+      // -----------------------------------------------------------------------
+      // Carport Canopy & Steel Support Columns
+      const carportRoof = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.25, 7.6), matCharcoal);
+      carportRoof.position.set(7.2, 3.65, 0.4);
+      carportRoof.castShadow = true;
+      scene.add(carportRoof);
+
+      const carportTrim = new THREE.Mesh(new THREE.BoxGeometry(5.7, 0.12, 7.7), matTerracotta);
+      carportTrim.position.set(7.2, 3.52, 0.4);
+      scene.add(carportTrim);
+
+      [[9.7, 3.8], [9.7, -3.0]].forEach(([px, pz]) => {
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 3.6, 16), matCharcoal);
+        col.position.set(px, 1.8, pz);
+        col.castShadow = true;
+        scene.add(col);
+      });
+
+      // Sleek Modern Electric Vehicle (EV) parked inside carport
+      const evCarGroup = new THREE.Group();
+      evCarGroup.position.set(7.3, 0.35, 0.6);
+
+      const carBodyMat = new THREE.MeshStandardMaterial({ color: 0xF5F5F4, metalness: 0.35, roughness: 0.25 });
+      const carCabinMat = new THREE.MeshStandardMaterial({ color: 0x1C1917, metalness: 0.6, roughness: 0.15 });
+      const chassis = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.68, 4.4), carBodyMat);
+      chassis.position.y = 0.45;
+      chassis.castShadow = true;
+
+      const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.58, 2.35), carCabinMat);
+      cabin.position.set(0, 1.02, -0.2);
+
+      // Headlight DRL strip
+      const drlMat = new THREE.MeshStandardMaterial({ color: 0x5EEAD4, emissive: 0x0D9488, emissiveIntensity: 0.9 });
+      const drl = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.08, 0.06), drlMat);
+      drl.position.set(0, 0.56, 2.21);
+
+      evCarGroup.add(chassis, cabin, drl);
+
+      // 4 Wheels
+      const wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.24, 20);
+      wheelGeo.rotateZ(Math.PI / 2);
+      [[-1.05, 0.36, 1.35], [1.05, 0.36, 1.35], [-1.05, 0.36, -1.35], [1.05, 0.36, -1.35]].forEach(([wx, wy, wz]) => {
+        const wheel = new THREE.Mesh(wheelGeo, matCharcoal);
+        wheel.position.set(wx, wy, wz);
+        evCarGroup.add(wheel);
+      });
+      scene.add(evCarGroup);
+
+      // 7.4kW EV Wallbox Charger mounted on Carport Pillar + Charging Cable
+      const wallboxGroup = new THREE.Group();
+      wallboxGroup.position.set(9.45, 1.85, 1.6);
+      const wallboxBody = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.62, 0.42), new THREE.MeshStandardMaterial({ color: 0xFFFFFF, roughness: 0.3 }));
+      wallboxBody.castShadow = true;
+      visuals3D.evLedMat = new THREE.MeshStandardMaterial({ color: 0x0D9488, emissive: 0x0D9488, emissiveIntensity: 0 });
+      const wallboxRing = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.42, 0.08), visuals3D.evLedMat);
+      wallboxRing.position.set(-0.14, 0, 0);
+      wallboxGroup.add(wallboxBody, wallboxRing);
+      scene.add(wallboxGroup);
+      registerInteractive(wallboxBody, 'ev', '7.4kW EV Wallbox Charger');
+
+      // Curved EV Charging Cable from Wallbox to EV Charge Port
+      const cableCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(9.45, 1.6, 1.6),
+        new THREE.Vector3(9.0, 0.95, 1.45),
+        new THREE.Vector3(8.38, 0.92, 1.25)
+      ]);
+      const cableGeo = new THREE.TubeGeometry(cableCurve, 20, 0.035, 8, false);
+      const cableMesh = new THREE.Mesh(cableGeo, matCharcoal);
+      scene.add(cableMesh);
+
+      // -----------------------------------------------------------------------
+      // F. FRONT EXTERIOR COURTYARD PILLAR & 3D DIGITAL SMART METER CABINET
+      // -----------------------------------------------------------------------
+      create3DMeterCanvas();
+
+      const meterPillar = new THREE.Mesh(new THREE.BoxGeometry(1.4, 3.2, 1.1), matStuccoWall);
+      meterPillar.position.set(-6.8, 1.6, 7.2);
+      meterPillar.castShadow = true;
+      meterPillar.receiveShadow = true;
+      scene.add(meterPillar);
+
+      const pillarCap = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.18, 1.26), matTerracotta);
+      pillarCap.position.set(-6.8, 3.28, 7.2);
+      scene.add(pillarCap);
+
+      // Detailed 3D Digital Smart Meter Cabinet on Front Face of Pillar
+      const meterCabinet = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.25, 0.34), matCharcoal);
+      meterCabinet.position.set(-6.8, 2.25, 7.82);
+      meterCabinet.castShadow = true;
+      scene.add(meterCabinet);
+      registerInteractive(meterCabinet, 'meter', 'Digital Smart Meter (Inspect)');
+
+      // Live Dynamic LCD Screen Mesh on 3D Meter
+      const lcdPlane = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.82, 0.52),
+        new THREE.MeshBasicMaterial({ map: meterLcdTexture })
+      );
+      lcdPlane.position.set(-6.8, 2.42, 8.0);
+      scene.add(lcdPlane);
+      registerInteractive(lcdPlane, 'meter', 'Digital Smart Meter (Inspect)');
+
+      // -----------------------------------------------------------------------
+      // G. INTERIOR WARM POINT LIGHTS (For Golden & Cozy Evening Ambience)
+      // -----------------------------------------------------------------------
+      const livingLight = new THREE.PointLight(0xFFAA4C, 0.25, 11);
+      livingLight.position.set(-4.2, 2.8, 0.5);
+      scene.add(livingLight);
+
+      const kitchenLight = new THREE.PointLight(0xFFAA4C, 0.25, 11);
+      kitchenLight.position.set(1.0, 2.8, -0.5);
+      scene.add(kitchenLight);
+
+      const bedroomLight = new THREE.PointLight(0xFFAA4C, 0.25, 11);
+      bedroomLight.position.set(-3.2, 6.2, -0.5);
+      scene.add(bedroomLight);
+
+      interiorLights.push(livingLight, kitchenLight, bedroomLight);
+
+      // -----------------------------------------------------------------------
+      // H. ANIMATED 3D POWER CONDUIT LINES & PULSES FROM DIGITAL METER
+      // -----------------------------------------------------------------------
+      const meterOrigin = new THREE.Vector3(-6.8, 2.1, 7.6);
+      const conduitTargets = {
+        solar: [meterOrigin, new THREE.Vector3(-7.2, 2.1, 4.1), new THREE.Vector3(-7.2, 7.5, 2.0), new THREE.Vector3(-4.0, 7.6, 0.5)],
+        tv: [meterOrigin, new THREE.Vector3(-7.1, 0.5, 4.1), new THREE.Vector3(-4.2, 0.5, -3.1)],
+        fan: [meterOrigin, new THREE.Vector3(-7.1, 3.3, 4.1), new THREE.Vector3(-4.2, 3.3, 0.4)],
+        fridge: [meterOrigin, new THREE.Vector3(-7.1, 0.4, 4.1), new THREE.Vector3(3.2, 0.4, -3.0)],
+        induction: [meterOrigin, new THREE.Vector3(-7.1, 0.4, 4.1), new THREE.Vector3(0.8, 0.4, -0.3)],
+        ac: [meterOrigin, new THREE.Vector3(-7.1, 6.2, 4.1), new THREE.Vector3(-3.6, 6.2, -3.3)],
+        geyser: [meterOrigin, new THREE.Vector3(-7.1, 5.8, 4.1), new THREE.Vector3(2.4, 5.8, -3.1)],
+        ev: [meterOrigin, new THREE.Vector3(-1.0, 0.3, 5.8), new THREE.Vector3(9.45, 1.6, 1.6)]
+      };
+
+      Object.entries(conduitTargets).forEach(([appId, pts]) => {
+        const curve = new THREE.CatmullRomCurve3(pts);
+        const tubeGeo = new THREE.TubeGeometry(curve, 28, 0.032, 8, false);
+        const tubeMat = new THREE.MeshBasicMaterial({
+          color: appId === 'solar' ? 0x0D9488 : 0xC2410C,
+          transparent: true,
+          opacity: 0.25
+        });
+        const tube = new THREE.Mesh(tubeGeo, tubeMat);
+        scene.add(tube);
+
+        // Moving pulse sphere along the conduit
+        const pulseMat = new THREE.MeshBasicMaterial({
+          color: appId === 'solar' ? 0x10B981 : 0xF97316
+        });
+        const pulseSphere = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 12), pulseMat);
+        scene.add(pulseSphere);
+
+        conduitPulses.push({
+          appId,
+          curve,
+          tubeMat,
+          pulseSphere,
+          phase: Math.random()
+        });
+      });
+
+      sync3DApplianceVisuals();
+    }
+
+    function sync3DApplianceVisuals() {
+      const getApp = (id) => APPLIANCES.find(a => a.id === id);
+
+      const tv = getApp('tv');
+      if (visuals3D.tvScreenMat) {
+        visuals3D.tvScreenMat.emissiveIntensity = tv && tv.active ? 0.85 : 0.0;
+      }
+
+      const ind = getApp('induction');
+      visuals3D.inductionBurners.forEach(mat => {
+        mat.emissiveIntensity = ind && ind.active ? 1.4 : 0.0;
+      });
+
+      const ac = getApp('ac');
+      if (visuals3D.acLedMat && visuals3D.acFlap) {
+        visuals3D.acLedMat.emissiveIntensity = ac && ac.active ? 1.2 : 0.0;
+        visuals3D.acFlap.rotation.x = ac && ac.active ? 0.55 : 0.0;
+      }
+      acAirflowParticles.forEach(p => {
+        p.visible = !!(ac && ac.active);
+      });
+
+      const geyser = getApp('geyser');
+      if (visuals3D.geyserLedMat) {
+        visuals3D.geyserLedMat.emissiveIntensity = geyser && geyser.active ? 1.5 : 0.0;
+      }
+
+      const ev = getApp('ev');
+      if (visuals3D.evLedMat) {
+        visuals3D.evLedMat.emissiveIntensity = ev && ev.active ? 1.4 : 0.0;
+      }
+
+      const fridge = getApp('fridge');
+      if (visuals3D.fridgeLedMat) {
+        visuals3D.fridgeLedMat.emissiveIntensity = fridge && fridge.active ? 1.1 : 0.0;
+      }
+
+      const solar = getApp('solar');
+      const amb = AMBIENCE_CONFIGS[state.ambience];
+      if (visuals3D.solarCellsMat) {
+        visuals3D.solarCellsMat.emissiveIntensity = (solar && solar.active && amb.solarFactor > 0) ? 0.35 : 0.0;
+      }
+    }
+
+    // =========================================================================
+    // 6. RAYCASTING (CLICK & HOVER ON 3D APPLIANCES & SMART METER)
+    // =========================================================================
+    function setupRaycasting(domElement) {
+      const raycaster = new THREE.Raycaster();
+      const mouse = new THREE.Vector2();
+      const tooltip = document.getElementById('hover-tooltip');
+      const ttTitle = document.getElementById('tooltip-title');
+      const ttPower = document.getElementById('tooltip-power');
+      const ttAction = document.getElementById('tooltip-action');
+      const ttDot = document.getElementById('tooltip-dot');
+
+      let pointerDownPos = { x: 0, y: 0 };
+
+      domElement.addEventListener('pointerdown', (e) => {
+        pointerDownPos = { x: e.clientX, y: e.clientY };
+      });
+
+      domElement.addEventListener('pointermove', (e) => {
+        const rect = domElement.getBoundingClientRect();
+        mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+        raycaster.setFromCamera(mouse, camera);
+        const hits = raycaster.intersectObjects(interactiveObjects, false);
+
+        if (hits.length > 0) {
+          const hit = hits[0].object;
+          hoveredObj = hit;
+          domElement.style.cursor = 'pointer';
+
+          const appId = hit.userData.applianceId;
+          if (tooltip) {
+            tooltip.classList.remove('hidden');
+            tooltip.style.left = `${Math.min(window.innerWidth - 210, e.clientX + 14)}px`;
+            tooltip.style.top = `${Math.max(12, e.clientY - 46)}px`;
+
+            if (appId === 'meter') {
+              ttTitle.textContent = '3D Digital Smart Meter';
+              ttPower.textContent = `${state.cumulativeKwh.toFixed(2)} kWh`;
+              ttAction.textContent = 'Click to Focus';
+              ttDot.className = 'w-2 h-2 rounded-full bg-amber-400';
+            } else {
+              const item = APPLIANCES.find(a => a.id === appId);
+              if (item) {
+                const amb = AMBIENCE_CONFIGS[state.ambience];
+                const kw = item.isGenerator ? (item.baseKw * amb.solarFactor) : item.baseKw;
+                ttTitle.textContent = item.name;
+                ttPower.textContent = `${item.isGenerator ? '-' : '+'}${kw.toFixed(2)} kW (${item.active ? 'ON' : 'OFF'})`;
+                ttAction.textContent = 'Click to Toggle';
+                ttDot.className = item.active ? 'w-2 h-2 rounded-full bg-emeraldAccent' : 'w-2 h-2 rounded-full bg-stone-400';
+              }
+            }
+          }
+        } else {
+          hoveredObj = null;
+          domElement.style.cursor = 'grab';
+          if (tooltip) tooltip.classList.add('hidden');
+        }
+      });
+
+      domElement.addEventListener('pointerup', (e) => {
+        const dist = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
+        if (dist > 6) return; // Ignore orbit drags
+
+        if (hoveredObj && hoveredObj.userData.applianceId) {
+          const appId = hoveredObj.userData.applianceId;
+          if (appId === 'meter') {
+            setCameraPreset('meter');
+          } else {
+            window.toggleAppliance(appId);
+          }
+        }
+      });
+    }
+
+    // =========================================================================
+    // 7. AMBIENCE SWITCHER, ROOF LIFT & CAMERA PRESET CONTROLS
+    // =========================================================================
+    window.setAmbience = function (mode) {
+      if (!AMBIENCE_CONFIGS[mode]) return;
+      state.ambience = mode;
+      const cfg = AMBIENCE_CONFIGS[mode];
+
+      // Update active pill styling
+      document.querySelectorAll('.ambience-btn').forEach(btn => {
+        btn.className = 'ambience-btn px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-medium text-stone-700 hover:bg-stone-200/70 transition-all';
+      });
+      const activeBtn = document.getElementById(`ambience-${mode}`);
+      if (activeBtn) {
+        activeBtn.className = 'ambience-btn px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold transition-all bg-terracotta text-white shadow-sm';
+      }
+
+      if (scene && sunLight && hemiLight) {
+        scene.background = new THREE.Color(cfg.bgHex);
+        scene.fog.color = new THREE.Color(cfg.fogHex);
+        sunLight.color = new THREE.Color(cfg.sunColor);
+        sunLight.intensity = cfg.sunIntensity;
+        sunLight.position.set(...cfg.sunPos);
+        hemiLight.color = new THREE.Color(cfg.hemiSky);
+        hemiLight.groundColor = new THREE.Color(cfg.hemiGround);
+        hemiLight.intensity = cfg.hemiIntensity;
+
+        interiorLights.forEach(pt => {
+          pt.intensity = cfg.interiorLightIntensity;
+          pt.color = new THREE.Color(cfg.interiorLightColor);
+        });
+      }
+
+      addMeterLog(`Ambience → ${cfg.label}`, `Solar ${Math.round(cfg.solarFactor * 100)}%`, cfg.solarFactor > 0);
+      renderApplianceCards();
+      updateDigitalMeterUI();
+      sync3DApplianceVisuals();
+    };
+
+    window.toggleRoofLift = function () {
+      state.roofLifted = !state.roofLifted;
+      const label = document.getElementById('roof-btn-label');
+      const icon = document.getElementById('roof-icon');
+      if (label) label.textContent = state.roofLifted ? 'Lower Roof' : 'Lift Roof';
+      if (icon) icon.style.transform = state.roofLifted ? 'rotate(180deg)' : 'rotate(0deg)';
+    };
+
+    window.setCameraPreset = function (presetKey) {
+      const preset = CAMERA_PRESETS[presetKey];
+      if (!preset) return;
+
+      state.activeCamera = presetKey;
+      desiredCamPos.set(...preset.pos);
+      desiredCamTarget.set(...preset.target);
+      camLerpActive = true;
+
+      document.querySelectorAll('.cam-btn').forEach(btn => {
+        const isMatch = btn.getAttribute('data-cam') === presetKey;
+        btn.className = isMatch
+          ? 'cam-btn w-full text-left px-3 py-2 rounded-xl text-xs font-semibold bg-charcoal text-sandstone transition-all flex items-center justify-between'
+          : 'cam-btn w-full text-left px-3 py-2 rounded-xl text-xs font-medium text-charcoal hover:bg-stone-200/70 transition-all flex items-center justify-between';
+      });
+    };
+
+    function onWindowResize() {
+      const container = document.getElementById('canvas-container');
+      if (!container || !renderer || !camera) return;
+      const width = container.clientWidth || window.innerWidth;
+      const height = container.clientHeight || window.innerHeight;
+      camera.aspect = width / height;
+      camera.updateProjectionMatrix();
+      renderer.setSize(width, height);
+    }
+
+    // =========================================================================
+    // 8. MAIN ANIMATION & 1-SECOND DIGITAL SMART METER RECORDER LOOP
+    // =========================================================================
+    let lastFrameTime = performance.now();
+
+    function animateLoop(now) {
+      requestAnimationFrame(animateLoop);
+
+      const dt = Math.min(0.1, (now - lastFrameTime) / 1000);
+      lastFrameTime = now;
+
+      // 1. Smooth Roof Cutaway Lift Animation
+      if (roofGroup) {
+        const targetLift = state.roofLifted ? 1 : 0;
+        state.roofLiftProgress += (targetLift - state.roofLiftProgress) * Math.min(1, dt * 5);
+        roofGroup.position.y = state.roofLiftProgress * 4.8;
+      }
+
+      // 2. Ceiling Fan Rotation
+      const fanApp = APPLIANCES.find(a => a.id === 'fan');
+      if (fanBladesGroup && fanApp && fanApp.active) {
+        fanBladesGroup.rotation.y += dt * 7.5;
+      }
+
+      // 3. Split AC Cool Airflow Particle Stream
+      const acApp = APPLIANCES.find(a => a.id === 'ac');
+      if (acApp && acApp.active) {
+        acAirflowParticles.forEach(p => {
+          p.userData.offset = (p.userData.offset + dt * 0.65) % 1;
+          const t = p.userData.offset;
+          p.position.set(
+            p.userData.laneX,
+            6.15 - t * 1.45,
+            -3.2 + t * 1.65
+          );
+          p.material.opacity = Math.sin(t * Math.PI) * 0.65;
+        });
+      }
+
+      // 4. Power Conduit Pulse Animation (Meter <-> Appliances / Solar)
+      conduitPulses.forEach(cp => {
+        const item = APPLIANCES.find(a => a.id === cp.appId);
+        const amb = AMBIENCE_CONFIGS[state.ambience];
+        const isFlowing = item && item.active && (!item.isGenerator || amb.solarFactor > 0);
+
+        cp.pulseSphere.visible = isFlowing;
+        cp.tubeMat.opacity = isFlowing ? 0.55 : 0.12;
+
+        if (isFlowing) {
+          const speed = 0.35 + Math.min(1.2, item.baseKw * 0.14);
+          cp.phase = (cp.phase + dt * speed) % 1;
+          // Solar flows from roof (1.0) -> meter (0.0); Loads flow from meter (0.0) -> appliance (1.0)
+          const t = item.isGenerator ? (1 - cp.phase) : cp.phase;
+          const pos = cp.curve.getPointAt(t);
+          cp.pulseSphere.position.copy(pos);
+        }
+      });
+
+      // 5. Smooth Camera Preset Interpolation
+      if (camLerpActive && camera && controls) {
+        camera.position.lerp(desiredCamPos, Math.min(1, dt * 4.2));
+        controls.target.lerp(desiredCamTarget, Math.min(1, dt * 4.2));
+        if (camera.position.distanceTo(desiredCamPos) < 0.05) {
+          camLerpActive = false;
+        }
+      }
+
+      if (controls) controls.update();
+      if (renderer && scene && camera) renderer.render(scene, camera);
+    }
+
+    // 1-Second Smart Meter Integration & Rolling Chart Sampler
+    function startMeterTicker() {
+      // Seed initial history buffer
+      computeInstantPower();
+      state.history.load.fill(state.loadKw);
+      state.history.solar.fill(state.solarKw);
+      state.history.net.fill(state.netKw);
+      drawTelemetryChart();
+
+      setInterval(() => {
+        computeInstantPower();
+        // Integrate kWh: kW * (seconds / 3600) * simSpeed
+        const deltaHours = (1 * state.simSpeed) / 3600;
+        const deltaKwh = state.netKw * deltaHours;
+        state.cumulativeKwh = Math.max(0, state.cumulativeKwh + deltaKwh);
+        state.sessionKwh += Math.max(0, deltaKwh);
+
+        // Push telemetry sample to 60s rolling buffer
+        state.history.load.push(state.loadKw);
+        state.history.load.shift();
+        state.history.solar.push(state.solarKw);
+        state.history.solar.shift();
+        state.history.net.push(state.netKw);
+        state.history.net.shift();
+
+        updateDigitalMeterUI();
+        drawTelemetryChart();
+      }, 1000);
+    }
+
+    // =========================================================================
+    // 9. BOOTSTRAP ON WINDOW LOAD
+    // =========================================================================
+    window.onload = function () {
+      renderApplianceCards();
+      updateDigitalMeterUI();
+      addMeterLog('DLMS Smart Meter Online', 'READY', true);
+      addMeterLog('4kW Solar PV Array Synced', '-3.20 kW', true);
+
+      init3DScene();
+      startMeterTicker();
+      requestAnimationFrame(animateLoop);
+    };
+  </script>
+</body>
+</html>
